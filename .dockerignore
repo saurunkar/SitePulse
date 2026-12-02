@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.git/
+.env
+database_output/
+database.zip
+*.pptx
+*.pdf

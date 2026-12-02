@@ -1,0 +1,4 @@
+ecn_id,tag_id,revision_label,deviation_details,approved_substitute
+ECN-449,104-PT-402B,IFC Rev 4,Impulse heat-tracing required due to ambient sub-zero risk,Yokogawa EJA110E-HP
+ECN-450,201-FT-101A,IFC Rev 3,Upgraded wetted materials from 316L to Hastelloy C,Rosemount 3051S-HC
+ECN-451,305-TT-303C,IFC Rev 2,Thermowell length extension to 450mm,WIKA T32 Dual-Element

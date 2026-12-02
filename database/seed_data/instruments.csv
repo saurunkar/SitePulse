@@ -1,0 +1,5 @@
+tag_id,system_unit,terminal_block,calibrated_range,updated_at
+104-PT-402B,HP Steam Header Unit-1,PLC-CAB-04 TB-14,0-100 bar,2026-06-01 08:30:00+00
+201-FT-101A,Boiler Feed Water Skid,PLC-CAB-01 TB-02,0-50 m3/h,2026-06-01 09:15:00+00
+305-TT-303C,Gas Turbine Exhaust,PLC-CAB-03 TB-09,0-650 °C,2026-06-01 10:00:00+00
+402-LV-501B,Condenser Hotwell,PLC-CAB-05 TB-21,0-100 %,2026-06-01 11:45:00+00

@@ -1,0 +1,51 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: sitepulse-postgres
+    environment:
+      POSTGRES_USER: ${DB_USER:-sitepulse}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-sitepulse}
+      POSTGRES_DB: ${DB_NAME:-sitepulse}
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./database/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-sitepulse} -d ${DB_NAME:-sitepulse}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  firestore:
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators
+    container_name: sitepulse-firestore
+    command: gcloud emulators firestore start --host-port=0.0.0.0:8081
+    ports:
+      - "8081:8081"
+
+  sitepulse-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sitepulse-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: 8080
+      GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT:-your-gcp-project-id}
+      GOOGLE_CLOUD_LOCATION: ${GOOGLE_CLOUD_LOCATION:-us-central1}
+      GEMINI_LIVE_MODEL: ${GEMINI_LIVE_MODEL:-gemini-2.5-flash}
+      GEMINI_VOICE_NAME: ${GEMINI_VOICE_NAME:-Fenrir}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      DATABASE_URL: postgresql://${DB_USER:-sitepulse}:${DB_PASSWORD:-sitepulse}@postgres:5432/${DB_NAME:-sitepulse}
+      USE_FIRESTORE: "true"
+      FIRESTORE_EMULATOR_HOST: firestore:8081
+      ALLOW_LOCAL_FALLBACK: "true"
+    ports:
+      - "8080:8080"
+
+volumes:
+  pg_data:

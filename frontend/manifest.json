@@ -1,0 +1,17 @@
+{
+  "name": "SitePulse Voice Copilot",
+  "short_name": "SitePulse",
+  "description": "Real-time bidirectional voice-to-voice AI commissioning copilot for P&I field engineers.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#38bdf8",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

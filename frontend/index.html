@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#38bdf8" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <title>SitePulse Voice Copilot — EPC Commissioning</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #131c31;
+      --card-alt: #0f172a;
+      --border: #233152;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+    header {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+      border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 20px;
+    }
+    .title h1 { margin: 0; font-size: 1.4rem; color: var(--accent); }
+    .title p { margin: 4px 0 0; font-size: 0.85rem; color: var(--muted); }
+    .hud { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .badge {
+      background: var(--card); border: 1px solid var(--border); padding: 8px 14px;
+      border-radius: 8px; font-size: 0.82rem; font-weight: 600;
+    }
+    .badge span { color: var(--green); font-family: monospace; font-size: 0.95rem; }
+    .grid { display: grid; grid-template-columns: 1.05fr 1.15fr; gap: 20px; }
+    @media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 18px; display: flex; flex-direction: column; gap: 14px;
+    }
+    .panel h2 {
+      margin: 0; font-size: 0.92rem; color: var(--accent); text-transform: uppercase; letter-spacing: 0.05em;
+    }
+    .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    button {
+      background: var(--accent); color: #0b1120; border: none; padding: 10px 16px;
+      border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 0.88rem;
+    }
+    button.stop { background: var(--red); color: white; }
+    button.confirm { background: var(--green); color: #052e16; }
+    button.secondary { background: #1e293b; color: var(--text); border: 1px solid var(--border); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .status-bar {
+      padding: 10px 14px; border-radius: 8px; background: var(--card-alt);
+      border-left: 4px solid var(--accent); font-size: 0.88rem;
+    }
+    .guardrail-banner {
+      display: none; padding: 12px 14px; border-radius: 8px;
+      background: rgba(245, 158, 11, 0.14); border: 1px solid var(--amber);
+      flex-direction: column; gap: 8px;
+    }
+    .guardrail-banner.active { display: flex; }
+    .guardrail-title { color: var(--amber); font-weight: 700; font-size: 0.88rem; }
+    .guardrail-details { font-size: 0.82rem; color: var(--text); font-family: monospace; }
+    .text-bar { display: flex; gap: 8px; }
+    .text-bar input {
+      flex: 1; background: var(--card-alt); border: 1px solid var(--border);
+      color: var(--text); border-radius: 8px; padding: 9px 12px; font-size: 0.88rem;
+    }
+    .log-box {
+      background: #090e1a; border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px; height: 280px; overflow-y: auto; font-family: monospace; font-size: 0.8rem;
+    }
+    .log-item { margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px dashed #1e293b; line-height: 1.4; }
+    .tag { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 0.72rem; font-weight: 700; margin-right: 6px; }
+    .tag.tool { background: #1d4ed8; color: #dbeafe; }
+    .tag.interrupt { background: #b45309; color: #fef3c7; }
+    .tag.action { background: #047857; color: #d1fae5; }
+    .tag.transcript { background: #334155; color: #e2e8f0; }
+    .tag.gate { background: #92400e; color: #fde68a; }
+    .prompt-chips { display: flex; flex-direction: column; gap: 6px; }
+    .chip {
+      text-align: left; background: var(--card-alt); border: 1px solid var(--border);
+      color: var(--text); padding: 8px 12px; border-radius: 6px; font-size: 0.8rem; cursor: pointer; font-weight: 500;
+    }
+    .chip:hover { border-color: var(--accent); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    .pill {
+      display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 0.72rem; font-weight: 700;
+      background: rgba(16, 185, 129, 0.16); color: var(--green);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">
+      <h1>SitePulse Voice Copilot</h1>
+      <p>Vertex AI Gemini Live API • Digitized P&amp;ID • Teamcenter PLM • RuleStream C&amp;E • SAP MM • Aconex</p>
+    </div>
+    <div class="hud">
+      <div class="badge">TTFA Latency: <span id="latencyVal">-- ms</span></div>
+      <div class="badge">DB: <span id="dbStatus">LOADING</span></div>
+      <div class="badge">Status: <span id="connStatus" style="color: var(--amber);">DISCONNECTED</span></div>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="panel">
+      <h2>1. Field Voice Console (AudioWorklet 16kHz PCM / 24kHz Output)</h2>
+      <div class="controls">
+        <button id="startBtn">Start Field Mic Session</button>
+        <button id="stopBtn" class="stop" disabled>End Session</button>
+        <button id="flushBtn" class="secondary" disabled>Flush Audio (Barge-In)</button>
+      </div>
+      <div class="status-bar" id="voiceState">Click "Start Field Mic Session" and speak in Hinglish / Tanglish / English.</div>
+
+      <div class="guardrail-banner" id="guardrailBanner">
+        <div class="guardrail-title">WRITE-BACK GUARDRAIL ACTIVE — Awaiting Explicit Verbal Confirmation ("Haan, kar do")</div>
+        <div class="guardrail-details" id="guardrailDetails"></div>
+        <div class="controls">
+          <button id="confirmActionBtn" class="confirm">Confirm Read-Back ("Haan, kar do")</button>
+        </div>
+      </div>
+
+      <div class="text-bar">
+        <input id="manualTextInput" type="text" placeholder="Type Hinglish/English fallback command (e.g. Haan, kar do)..." />
+        <button id="sendTextBtn" class="secondary">Send</button>
+      </div>
+
+      <h2>Demo Quick-Prompts</h2>
+      <div class="prompt-chips">
+        <button class="chip" onclick="sendDemoText('SitePulse, loop check mein 104-PT-402B zero drift de raha hai. P&ID terminal block, Teamcenter ECN aur RuleStream interlock batao.')">
+          1. [Parallel Lookup] 104-PT-402B P&amp;ID + Teamcenter ECN + RuleStream C&amp;E
+        </button>
+        <button class="chip" onclick="sendDemoText('Ruko, interlock chhodo — SAP store mein 104-PT-402B ya Yokogawa substitute ka stock aur bin location check karo!')">
+          2. [Barge-In Pivot] Check SAP MM laydown yard &amp; temp-store stock
+        </button>
+        <button class="chip" onclick="sendDemoText('Ek MAT-YOKO-EJA110E-HP substitute reserve karo aur 104-PT-402B ke liye Aconex mein High-Priority TQ raise karo.')">
+          3. [Guarded Write] Reserve SAP stock + Raise Aconex TQ (Read-back Gate)
+        </button>
+        <button class="chip" onclick="sendDemoText('Haan, kar do.')">
+          4. [Explicit Confirmation] "Haan, kar do" — Commit to SQL &amp; Firestore
+        </button>
+      </div>
+
+      <h2>Aconex Technical Queries &amp; SAP Reservations</h2>
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Tag</th><th>Status / Qty</th><th>Details</th></tr>
+        </thead>
+        <tbody id="actionsTable">
+          <tr><td colspan="4" style="color: var(--muted);">Loading operational records...</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="panel">
+      <h2>2. Live Transcript &amp; Sub-Agent Execution Trace</h2>
+      <div class="log-box" id="agentLog"></div>
+
+      <h2>Shift Handover Wiki (Firestore)</h2>
+      <table>
+        <thead>
+          <tr><th>Note ID</th><th>Area</th><th>Observation (English)</th></tr>
+        </thead>
+        <tbody id="wikiTable">
+          <tr><td colspan="3" style="color: var(--muted);">Loading shift handover wiki...</td></tr>
+        </tbody>
+      </table>
+
+      <h2>PostgreSQL Commissioning Reference (Instruments + ECN + C&amp;E + SAP)</h2>
+      <table>
+        <thead>
+          <tr><th>Tag</th><th>Unit / Terminal</th><th>ECN / Substitute</th><th>SAP Stock</th></tr>
+        </thead>
+        <tbody id="instrumentsTable">
+          <tr><td colspan="4" style="color: var(--muted);">Loading reference data...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    let ws = null;
+    let captureCtx = null;
+    let playCtx = null;
+    let mediaStream = null;
+    let workletNode = null;
+    let sourceNode = null;
+    let nextPlayTime = 0;
+    let activeSources = [];
+
+    const startBtn = document.getElementById("startBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const flushBtn = document.getElementById("flushBtn");
+    const connStatus = document.getElementById("connStatus");
+    const dbStatus = document.getElementById("dbStatus");
+    const latencyVal = document.getElementById("latencyVal");
+    const voiceState = document.getElementById("voiceState");
+    const agentLog = document.getElementById("agentLog");
+    const actionsTable = document.getElementById("actionsTable");
+    const wikiTable = document.getElementById("wikiTable");
+    const instrumentsTable = document.getElementById("instrumentsTable");
+    const guardrailBanner = document.getElementById("guardrailBanner");
+    const guardrailDetails = document.getElementById("guardrailDetails");
+    const confirmActionBtn = document.getElementById("confirmActionBtn");
+    const manualTextInput = document.getElementById("manualTextInput");
+    const sendTextBtn = document.getElementById("sendTextBtn");
+
+    function appendLog(badgeClass, label, text) {
+      const div = document.createElement("div");
+      div.className = "log-item";
+      const badge = document.createElement("span");
+      badge.className = `tag ${badgeClass}`;
+      badge.textContent = label;
+      const body = document.createElement("span");
+      body.textContent = text;
+      div.appendChild(badge);
+      div.appendChild(body);
+      agentLog.prepend(div);
+    }
+
+    function clearAndPopulate(tbody, rows, emptyMsg) {
+      tbody.innerHTML = "";
+      if (!rows || rows.length === 0) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 4;
+        td.style.color = "var(--muted)";
+        td.textContent = emptyMsg;
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+      rows.forEach((tr) => tbody.appendChild(tr));
+    }
+
+    function makeRow(cells) {
+      const tr = document.createElement("tr");
+      cells.forEach((c) => {
+        const td = document.createElement("td");
+        td.textContent = c ?? "";
+        tr.appendChild(td);
+      });
+      return tr;
+    }
+
+    function renderDashboard(data) {
+      const combined = [];
+      (data.aconex_tqs || []).forEach((tq) => {
+        combined.push(makeRow([tq.tq_id, tq.tag_id, tq.status || "DISPATCHED", tq.query_text]));
+      });
+      (data.sap_reservations || []).forEach((res) => {
+        combined.push(makeRow([
+          res.reservation_id,
+          res.tag_id,
+          `${res.status} (${res.reserved_qty})`,
+          `${res.material_code} @ ${res.bin_location}`
+        ]));
+      });
+      clearAndPopulate(actionsTable, combined, "No field actions dispatched yet.");
+
+      const wikiRows = (data.shift_wiki || []).map((n) =>
+        makeRow([n.note_id, n.area, n.note_text])
+      );
+      clearAndPopulate(wikiTable, wikiRows, "No handover notes yet.");
+
+      if (data.instruments) {
+        const instRows = data.instruments.map((inst) =>
+          makeRow([
+            inst.tag_id,
+            `${inst.system_unit} (${inst.terminal_block || "-"})`,
+            `${inst.ecn_id || "-"} / ${inst.approved_substitute || "-"}`,
+            inst.material_code ? `${inst.on_site_qty} site / ${inst.temp_store_qty} store (${inst.bin_location})` : "-"
+          ])
+        );
+        clearAndPopulate(instrumentsTable, instRows, "No instruments loaded.");
+      }
+    }
+
+    async function refreshDashboard() {
+      try {
+        const [healthRes, dashRes] = await Promise.all([fetch("/health"), fetch("/api/dashboard")]);
+        if (healthRes.ok) {
+          const h = await healthRes.json();
+          dbStatus.textContent = `${h.postgres_backend} + ${h.firestore_backend}`;
+        }
+        if (dashRes.ok) {
+          renderDashboard(await dashRes.json());
+        }
+      } catch (e) {
+        dbStatus.textContent = "OFFLINE";
+      }
+    }
+
+    function flushAudioPlayback() {
+      activeSources.forEach((src) => {
+        try { src.stop(0); src.disconnect(); } catch (e) {}
+      });
+      activeSources = [];
+      if (playCtx) {
+        nextPlayTime = playCtx.currentTime;
+      }
+    }
+
+    function playPcm24k(arrayBuffer) {
+      if (!playCtx) return;
+      if (playCtx.state === "suspended") {
+        playCtx.resume().catch(() => {});
+      }
+      const int16 = new Int16Array(arrayBuffer);
+      if (int16.length === 0) return;
+
+      const float32 = new Float32Array(int16.length);
+      for (let i = 0; i < int16.length; i++) {
+        float32[i] = int16[i] / 32768.0;
+      }
+
+      const buffer = playCtx.createBuffer(1, float32.length, 24000);
+      buffer.getChannelData(0).set(float32);
+
+      const source = playCtx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(playCtx.destination);
+
+      const startAt = Math.max(playCtx.currentTime, nextPlayTime);
+      source.start(startAt);
+      nextPlayTime = startAt + buffer.duration;
+      activeSources.push(source);
+      source.onended = () => {
+        activeSources = activeSources.filter((s) => s !== source);
+      };
+    }
+
+    async function startSession() {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      captureCtx = new AudioCtx({ sampleRate: 16000 });
+      playCtx = new AudioCtx({ sampleRate: 24000 });
+      nextPlayTime = playCtx.currentTime;
+
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${proto}//${location.host}/ws/live`);
+      ws.binaryType = "arraybuffer";
+
+      ws.onopen = async () => {
+        connStatus.textContent = "LIVE CONNECTED";
+        connStatus.style.color = "var(--green)";
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+        flushBtn.disabled = false;
+        voiceState.textContent = "Listening via AudioWorklet (16kHz PCM)... Speak in Hinglish or interrupt mid-sentence.";
+
+        try {
+          await captureCtx.audioWorklet.addModule("/audio-processor.js");
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+              channelCount: 1
+            }
+          });
+          sourceNode = captureCtx.createMediaStreamSource(mediaStream);
+          workletNode = new AudioWorkletNode(captureCtx, "pcm-16k-capture");
+          workletNode.port.onmessage = (event) => {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(event.data);
+            }
+          };
+          sourceNode.connect(workletNode);
+        } catch (err) {
+          voiceState.textContent = "Mic unavailable — WebSocket connected in text-fallback mode.";
+          appendLog("interrupt", "MIC", `Microphone skipped (${err.message}). Use text prompts below.`);
+        }
+      };
+
+      ws.onmessage = (event) => {
+        if (event.data instanceof ArrayBuffer) {
+          playPcm24k(event.data);
+          return;
+        }
+        const msg = JSON.parse(event.data);
+        if (msg.type === "latency") {
+          latencyVal.textContent = `${msg.ttfa_ms} ms`;
+        } else if (msg.type === "session_ready") {
+          dbStatus.textContent = `${msg.postgres_backend} + ${msg.firestore_backend}`;
+          appendLog("action", "SESSION", `Connected to ${msg.model}`);
+        } else if (msg.type === "interrupted") {
+          flushAudioPlayback();
+          voiceState.textContent = "Barge-in detected — playback flushed immediately.";
+          appendLog("interrupt", "BARGE-IN", "Server VAD triggered interruption; 24kHz buffer flushed.");
+        } else if (msg.type === "transcript") {
+          appendLog("transcript", msg.role === "user" ? "ENGINEER" : "SITEPULSE", msg.text);
+        } else if (msg.type === "tool_call") {
+          appendLog("tool", `CALL: ${msg.agent}`, JSON.stringify(msg.args));
+        } else if (msg.type === "tool_result") {
+          appendLog("action", `RESULT: ${msg.agent}`, JSON.stringify(msg.result));
+        } else if (msg.type === "confirmation_required") {
+          guardrailDetails.textContent = JSON.stringify(msg.pending_action);
+          guardrailBanner.classList.add("active");
+          appendLog("gate", "GUARDRAIL", "Write-back gated pending explicit confirmation ('Haan, kar do').");
+        } else if (msg.type === "confirmation_detected") {
+          guardrailBanner.classList.remove("active");
+          appendLog("action", "CONFIRMED", `Explicit confirmation received: ${msg.phrase}`);
+        } else if (msg.type === "confirmation_cancelled") {
+          guardrailBanner.classList.remove("active");
+          appendLog("interrupt", "CANCELLED", "Pending write-back cancelled by engineer.");
+        } else if (msg.type === "dashboard_update") {
+          renderDashboard(msg);
+          refreshDashboard();
+        } else if (msg.type === "error") {
+          appendLog("interrupt", "ERROR", msg.message);
+        }
+      };
+
+      ws.onclose = () => stopSession();
+    }
+
+    function stopSession() {
+      flushAudioPlayback();
+      if (workletNode) { workletNode.disconnect(); workletNode = null; }
+      if (sourceNode) { sourceNode.disconnect(); sourceNode = null; }
+      if (mediaStream) { mediaStream.getTracks().forEach((t) => t.stop()); mediaStream = null; }
+      if (captureCtx) { captureCtx.close().catch(() => {}); captureCtx = null; }
+      if (playCtx) { playCtx.close().catch(() => {}); playCtx = null; }
+      if (ws) { ws.close(); ws = null; }
+      connStatus.textContent = "DISCONNECTED";
+      connStatus.style.color = "var(--amber)";
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+      flushBtn.disabled = true;
+      guardrailBanner.classList.remove("active");
+      voiceState.textContent = "Session ended.";
+    }
+
+    function sendDemoText(text) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        alert("Click 'Start Field Mic Session' first to connect /ws/live.");
+        return;
+      }
+      flushAudioPlayback();
+      ws.send(JSON.stringify({ type: "text_input", text }));
+      appendLog("transcript", "ENGINEER (TEXT)", text);
+    }
+
+    confirmActionBtn.onclick = () => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        flushAudioPlayback();
+        ws.send(JSON.stringify({ type: "confirm_action" }));
+      }
+    };
+
+    sendTextBtn.onclick = () => {
+      const val = manualTextInput.value.trim();
+      if (!val) return;
+      sendDemoText(val);
+      manualTextInput.value = "";
+    };
+
+    manualTextInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") sendTextBtn.click();
+    });
+
+    flushBtn.onclick = () => {
+      flushAudioPlayback();
+      appendLog("interrupt", "MANUAL FLUSH", "Playback audio buffer flushed.");
+    };
+
+    startBtn.onclick = startSession;
+    stopBtn.onclick = stopSession;
+
+    refreshDashboard();
+  </script>
+</body>
+</html>

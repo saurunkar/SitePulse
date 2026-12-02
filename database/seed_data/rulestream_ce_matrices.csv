@@ -1,0 +1,4 @@
+interlock_id,tag_id,voting_logic,fail_safe_action
+CE-INT-01,104-PT-402B,2003 Trip @ 58.5 bar(g),Initiate emergency boiler shut-down and vent valve open
+CE-INT-02,201-FT-101A,1002 Low Flow @ 5 m3/h,Trip feed pump and sound low-flow alarm
+CE-INT-03,305-TT-303C,2003 High Temp @ 620 °C,Trip turbine fuel gas valve and trigger water quench

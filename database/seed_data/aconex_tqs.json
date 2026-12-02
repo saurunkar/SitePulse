@@ -1,0 +1,9 @@
+[
+  {
+    "tq_id": "TQ-2026-094",
+    "tag_id": "104-PT-402B",
+    "status": "DISPATCHED",
+    "query_text": "Loop check shows zero drift discrepancy against ECN-449 redline; requesting design lead approval for Yokogawa substitute.",
+    "created_at": "2026-06-02T08:14:22Z"
+  }
+]
