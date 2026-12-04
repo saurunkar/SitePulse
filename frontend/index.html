@@ -107,6 +107,7 @@
       <div class="badge">Tools: <span id="toolsVal">0</span></div>
       <div class="badge">Time Saved: <span id="timeSavedVal">0 min</span></div>
       <div class="badge">Est. Cost: <span id="costVal">$0.00</span></div>
+      <div class="badge">Call: <span id="callTimerVal">00:00</span></div>
       <div class="badge">DB: <span id="dbStatus">LOADING</span></div>
       <div class="badge">Status: <span id="connStatus" style="color: var(--amber);">DISCONNECTED</span></div>
     </div>
@@ -153,6 +154,9 @@
         </button>
         <button class="chip" onclick="sendDemoText('SitePulse, 104-PT-402B pathi SOP document, site chat logs, aur open Aconex TQs check panni sollunga.')">
           5. [Tanglish Multi-Source] Search SOP Docs + Site Chats + TQs + Shift Wiki
+        </button>
+        <button class="chip" onclick="sendDemoText('Thanks SitePulse, bas itna hi tha. Call close kar do.')">
+          6. [End Phone Call] Wrap up &amp; let SitePulse close the call gracefully
         </button>
       </div>
 
@@ -225,6 +229,12 @@
     let toolsCount = 0;
     let resolvedCount = 0;
     let latestDashboard = {};
+    let activeTranscriptEl = null;
+    let activeTranscriptRole = null;
+    let pcmRemainderByte = null;
+    let gracefulCallEnded = false;
+    let callTimerInterval = null;
+    let callStartMs = 0;
 
     const startBtn = document.getElementById("startBtn");
     const stopBtn = document.getElementById("stopBtn");
@@ -233,6 +243,7 @@
     const noiseBtn = document.getElementById("noiseBtn");
     const exportBtn = document.getElementById("exportBtn");
     const connStatus = document.getElementById("connStatus");
+    const callTimerVal = document.getElementById("callTimerVal");
     const dbStatus = document.getElementById("dbStatus");
     const latencyVal = document.getElementById("latencyVal");
     const resolvedVal = document.getElementById("resolvedVal");
@@ -251,7 +262,13 @@
     const manualTextInput = document.getElementById("manualTextInput");
     const sendTextBtn = document.getElementById("sendTextBtn");
 
+    function finalizeTranscriptTurn() {
+      activeTranscriptEl = null;
+      activeTranscriptRole = null;
+    }
+
     function appendLog(badgeClass, label, text) {
+      finalizeTranscriptTurn();
       const div = document.createElement("div");
       div.className = "log-item";
       const badge = document.createElement("span");
@@ -262,6 +279,47 @@
       div.appendChild(badge);
       div.appendChild(body);
       agentLog.prepend(div);
+    }
+
+    function appendTranscript(role, text) {
+      if (!text) return;
+      if (activeTranscriptEl && activeTranscriptRole === role) {
+        const body = activeTranscriptEl.querySelector(".transcript-body");
+        body.textContent += text;
+        return;
+      }
+      const div = document.createElement("div");
+      div.className = "log-item";
+      const badge = document.createElement("span");
+      badge.className = role === "user" ? "tag transcript" : "tag action";
+      badge.textContent = role === "user" ? "ENGINEER" : "SITEPULSE";
+      const body = document.createElement("span");
+      body.className = "transcript-body";
+      body.textContent = text;
+      div.appendChild(badge);
+      div.appendChild(body);
+      agentLog.prepend(div);
+      activeTranscriptEl = div;
+      activeTranscriptRole = role;
+    }
+
+    function startCallTimer() {
+      stopCallTimer();
+      callStartMs = Date.now();
+      callTimerVal.textContent = "00:00";
+      callTimerInterval = setInterval(() => {
+        const elapsed = Math.floor((Date.now() - callStartMs) / 1000);
+        const mm = String(Math.floor(elapsed / 60)).padStart(2, "0");
+        const ss = String(elapsed % 60).padStart(2, "0");
+        callTimerVal.textContent = `${mm}:${ss}`;
+      }, 1000);
+    }
+
+    function stopCallTimer() {
+      if (callTimerInterval) {
+        clearInterval(callTimerInterval);
+        callTimerInterval = null;
+      }
     }
 
     function clearAndPopulate(tbody, rows, emptyMsg) {
@@ -350,6 +408,7 @@
     }
 
     function flushAudioPlayback() {
+      pcmRemainderByte = null;
       activeSources.forEach((src) => {
         try { src.stop(0); src.disconnect(); } catch (e) {}
       });
@@ -364,9 +423,21 @@
       if (playCtx.state === "suspended") {
         playCtx.resume().catch(() => {});
       }
-      const int16 = new Int16Array(arrayBuffer);
-      if (int16.length === 0) return;
+      let bytes = new Uint8Array(arrayBuffer);
+      if (pcmRemainderByte !== null) {
+        const merged = new Uint8Array(bytes.length + 1);
+        merged[0] = pcmRemainderByte;
+        merged.set(bytes, 1);
+        bytes = merged;
+        pcmRemainderByte = null;
+      }
+      if (bytes.length % 2 !== 0) {
+        pcmRemainderByte = bytes[bytes.length - 1];
+        bytes = bytes.slice(0, bytes.length - 1);
+      }
+      if (bytes.length === 0) return;
 
+      const int16 = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length / 2);
       const float32 = new Float32Array(int16.length);
       for (let i = 0; i < int16.length; i++) {
         float32[i] = int16[i] / 32768.0;
@@ -385,6 +456,9 @@
       activeSources.push(source);
       source.onended = () => {
         activeSources = activeSources.filter((s) => s !== source);
+        if (gracefulCallEnded && activeSources.length === 0) {
+          stopSession(false);
+        }
       };
     }
 
@@ -392,14 +466,21 @@
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       captureCtx = new AudioCtx({ sampleRate: 16000 });
       playCtx = new AudioCtx({ sampleRate: 24000 });
+      try {
+        await playCtx.resume();
+        await captureCtx.resume();
+      } catch (e) {}
       nextPlayTime = playCtx.currentTime;
+      gracefulCallEnded = false;
+      pcmRemainderByte = null;
+      finalizeTranscriptTurn();
 
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       ws = new WebSocket(`${proto}//${location.host}/ws/live`);
       ws.binaryType = "arraybuffer";
 
       ws.onopen = async () => {
-        connStatus.textContent = "LIVE CONNECTED";
+        connStatus.textContent = "LIVE CALL";
         connStatus.style.color = "var(--green)";
         startBtn.disabled = true;
         stopBtn.disabled = false;
@@ -407,7 +488,8 @@
         flushBtn.disabled = false;
         micMuted = false;
         muteBtn.textContent = "Mute Mic";
-        voiceState.textContent = "Listening via AudioWorklet (16kHz PCM)... Speak in Hinglish or interrupt mid-sentence.";
+        startCallTimer();
+        voiceState.textContent = "Call connected — SitePulse is greeting you...";
 
         try {
           await captureCtx.audioWorklet.addModule("/audio-processor.js");
@@ -428,13 +510,14 @@
           };
           sourceNode.connect(workletNode);
         } catch (err) {
-          voiceState.textContent = "Mic unavailable — WebSocket connected in text-fallback mode.";
+          voiceState.textContent = "Mic unavailable — call connected in text-fallback mode.";
           appendLog("interrupt", "MIC", `Microphone skipped (${err.message}). Use text prompts below.`);
         }
       };
 
       ws.onmessage = (event) => {
         if (event.data instanceof ArrayBuffer) {
+          voiceState.textContent = "SitePulse speaking...";
           playPcm24k(event.data);
           return;
         }
@@ -443,24 +526,47 @@
           latencyVal.textContent = `${msg.ttfa_ms} ms`;
         } else if (msg.type === "session_ready") {
           dbStatus.textContent = `${msg.postgres_backend} + ${msg.firestore_backend}`;
-          appendLog("action", "SESSION", `Connected to ${msg.model}`);
+          appendLog("action", "SESSION", `Call started on ${msg.model}`);
         } else if (msg.type === "interrupted") {
           flushAudioPlayback();
-          voiceState.textContent = "Barge-in detected — playback flushed immediately.";
+          finalizeTranscriptTurn();
+          voiceState.textContent = "Barge-in detected — listening to you...";
           appendLog("interrupt", "BARGE-IN", "Server VAD triggered interruption; 24kHz buffer flushed.");
         } else if (msg.type === "transcript") {
-          appendLog("transcript", msg.role === "user" ? "ENGINEER" : "SITEPULSE", msg.text);
+          appendTranscript(msg.role, msg.text);
         } else if (msg.type === "tool_call") {
           toolsCount += 1;
           toolsVal.textContent = String(toolsCount);
+          voiceState.textContent = `Checking ${msg.agent}...`;
           appendLog("tool", `CALL: ${msg.agent}`, JSON.stringify(msg.args));
         } else if (msg.type === "tool_result") {
           appendLog("action", `RESULT: ${msg.agent}`, JSON.stringify(msg.result));
+        } else if (msg.type === "silence_checkin") {
+          voiceState.textContent = `Silence detected (${msg.idle_seconds}s) — SitePulse checking in...`;
+          appendLog("gate", "CHECK-IN", `No speech for ${msg.idle_seconds}s; checking if you are still on the line.`);
         } else if (msg.type === "turn_complete") {
+          finalizeTranscriptTurn();
           resolvedCount += 1;
           resolvedVal.textContent = String(resolvedCount);
           timeSavedVal.textContent = `${resolvedCount * 30} min`;
           costVal.textContent = `$${(resolvedCount * 0.04).toFixed(2)}`;
+          if (!gracefulCallEnded) {
+            voiceState.textContent = micMuted
+              ? "Mic muted (text prompts active)."
+              : "Listening... Speak naturally in Hinglish / Tanglish / English.";
+          }
+        } else if (msg.type === "call_ended") {
+          gracefulCallEnded = true;
+          stopMicCapture();
+          voiceState.textContent = `Call closing (${msg.reason || "completed"})...`;
+          appendLog("action", "CALL ENDED", `SitePulse closed the call (${msg.reason || "completed"}).`);
+          if (activeSources.length === 0) {
+            stopSession(false);
+          } else {
+            setTimeout(() => {
+              if (gracefulCallEnded) stopSession(false);
+            }, 5000);
+          }
         } else if (msg.type === "confirmation_required") {
           guardrailDetails.textContent = JSON.stringify(msg.pending_action);
           guardrailBanner.classList.add("active");
@@ -479,17 +585,35 @@
         }
       };
 
-      ws.onclose = () => stopSession();
+      ws.onclose = () => {
+        if (gracefulCallEnded && activeSources.length > 0) {
+          stopMicCapture();
+          return;
+        }
+        stopSession(!gracefulCallEnded);
+      };
     }
 
-    function stopSession() {
-      flushAudioPlayback();
+    function stopMicCapture() {
       if (workletNode) { workletNode.disconnect(); workletNode = null; }
       if (sourceNode) { sourceNode.disconnect(); sourceNode = null; }
       if (mediaStream) { mediaStream.getTracks().forEach((t) => t.stop()); mediaStream = null; }
       if (captureCtx) { captureCtx.close().catch(() => {}); captureCtx = null; }
+    }
+
+    function stopSession(shouldFlush = true) {
+      if (shouldFlush) {
+        flushAudioPlayback();
+      }
+      stopMicCapture();
+      stopCallTimer();
+      finalizeTranscriptTurn();
       if (playCtx) { playCtx.close().catch(() => {}); playCtx = null; }
-      if (ws) { ws.close(); ws = null; }
+      if (ws) {
+        try { ws.close(); } catch (e) {}
+        ws = null;
+      }
+      gracefulCallEnded = false;
       connStatus.textContent = "DISCONNECTED";
       connStatus.style.color = "var(--amber)";
       startBtn.disabled = false;
@@ -497,13 +621,16 @@
       muteBtn.disabled = true;
       flushBtn.disabled = true;
       guardrailBanner.classList.remove("active");
-      voiceState.textContent = "Session ended.";
+      voiceState.textContent = "Call ended. Click 'Start Field Mic Session' to call again.";
     }
 
     muteBtn.onclick = () => {
       micMuted = !micMuted;
       muteBtn.textContent = micMuted ? "Unmute Mic" : "Mute Mic";
       voiceState.textContent = micMuted ? "Mic muted (text prompts still active)." : "Listening via AudioWorklet (16kHz PCM)...";
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "mic_state", muted: micMuted }));
+      }
     };
 
     noiseBtn.onclick = () => {
@@ -592,7 +719,7 @@
     };
 
     startBtn.onclick = startSession;
-    stopBtn.onclick = stopSession;
+    stopBtn.onclick = () => stopSession(true);
 
     refreshDashboard();
   </script>

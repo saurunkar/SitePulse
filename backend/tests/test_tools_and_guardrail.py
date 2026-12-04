@@ -194,3 +194,15 @@ async def test_write_back_guardrail_commits_after_haan_kar_do(db: DatabaseManage
 
     tqs_after = await db.list_aconex_tqs()
     assert len(tqs_after) == 2
+
+
+@pytest.mark.asyncio
+async def test_end_field_call_tool_returns_closing_instruction(db: DatabaseManager):
+    router = ToolRouter(db=db)
+    res = await router.execute_one(
+        "end_field_call",
+        {"reason": "engineer_completed", "closing_summary": "Verified 104-PT-402B and raised TQ."},
+    )
+    assert res["status"] == "CLOSING_CALL"
+    assert res["reason"] == "engineer_completed"
+    assert "goodbye" in res["instruction"].lower()
