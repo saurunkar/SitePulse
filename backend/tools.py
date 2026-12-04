@@ -271,6 +271,27 @@ SITEPULSE_TOOLS = [
                     "required": ["area", "note_english"],
                 },
             ),
+            types.FunctionDeclaration(
+                name="end_field_call",
+                description=(
+                    "Gracefully end the current phone-call session when the engineer says they are done, "
+                    "have no more questions, say goodbye, or ask to hang up / close the call."
+                ),
+                parameters_json_schema={
+                    "type": "object",
+                    "properties": {
+                        "reason": {
+                            "type": "string",
+                            "description": "Short reason for closing the call (e.g., 'engineer_completed', 'silence_timeout').",
+                        },
+                        "closing_summary": {
+                            "type": "string",
+                            "description": "Brief summary of what was resolved during the call.",
+                        },
+                    },
+                    "required": ["reason"],
+                },
+            ),
         ]
     )
 ]
@@ -306,6 +327,20 @@ class ToolRouter:
 
         if fn_name == "execute_aconex_field_action":
             return await self._handle_guarded_write_action(args)
+
+        if fn_name == "end_field_call":
+            reason = str(args.get("reason", "engineer_completed")).strip()
+            summary = str(args.get("closing_summary", "")).strip()
+            return {
+                "status": "CLOSING_CALL",
+                "reason": reason,
+                "closing_summary": summary,
+                "instruction": (
+                    "Deliver a brief, warm closing goodbye to the engineer in their language mix "
+                    "(e.g., 'Theek hai, safe commissioning! Call close kar rahi hoon, zaroorat ho toh phir connect karna.'). "
+                    "The call will disconnect automatically right after you finish speaking."
+                ),
+            }
 
         return {"error": f"Unknown tool: {fn_name}"}
 

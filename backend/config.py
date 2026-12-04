@@ -33,6 +33,10 @@ class Settings:
     allow_local_fallback: bool = os.getenv("ALLOW_LOCAL_FALLBACK", "true").lower() in ("1", "true", "yes")
     port: int = int(os.getenv("PORT", "8080"))
 
+    # Phone-call voice session behavior
+    silence_checkin_seconds: int = int(os.getenv("SILENCE_CHECKIN_SECONDS", "18"))
+    silence_hangup_seconds: int = int(os.getenv("SILENCE_HANGUP_SECONDS", "40"))
+
     def resolved_database_url(self) -> str:
         if self.database_url:
             return self.database_url
