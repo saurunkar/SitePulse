@@ -103,6 +103,10 @@
     </div>
     <div class="hud">
       <div class="badge">TTFA Latency: <span id="latencyVal">-- ms</span></div>
+      <div class="badge">Resolved: <span id="resolvedVal">0</span></div>
+      <div class="badge">Tools: <span id="toolsVal">0</span></div>
+      <div class="badge">Time Saved: <span id="timeSavedVal">0 min</span></div>
+      <div class="badge">Est. Cost: <span id="costVal">$0.00</span></div>
       <div class="badge">DB: <span id="dbStatus">LOADING</span></div>
       <div class="badge">Status: <span id="connStatus" style="color: var(--amber);">DISCONNECTED</span></div>
     </div>
@@ -114,7 +118,9 @@
       <div class="controls">
         <button id="startBtn">Start Field Mic Session</button>
         <button id="stopBtn" class="stop" disabled>End Session</button>
+        <button id="muteBtn" class="secondary" disabled>Mute Mic</button>
         <button id="flushBtn" class="secondary" disabled>Flush Audio (Barge-In)</button>
+        <button id="noiseBtn" class="secondary">Plant Noise Sim: OFF</button>
       </div>
       <div class="status-bar" id="voiceState">Click "Start Field Mic Session" and speak in Hinglish / Tanglish / English.</div>
 
@@ -145,6 +151,9 @@
         <button class="chip" onclick="sendDemoText('Haan, kar do.')">
           4. [Explicit Confirmation] "Haan, kar do" — Commit to SQL &amp; Firestore
         </button>
+        <button class="chip" onclick="sendDemoText('SitePulse, 104-PT-402B pathi SOP document, site chat logs, aur open Aconex TQs check panni sollunga.')">
+          5. [Tanglish Multi-Source] Search SOP Docs + Site Chats + TQs + Shift Wiki
+        </button>
       </div>
 
       <h2>Aconex Technical Queries &amp; SAP Reservations</h2>
@@ -162,13 +171,26 @@
       <h2>2. Live Transcript &amp; Sub-Agent Execution Trace</h2>
       <div class="log-box" id="agentLog"></div>
 
-      <h2>Shift Handover Wiki (Firestore)</h2>
+      <div class="controls" style="justify-content: space-between;">
+        <h2>Shift Handover Wiki (Firestore)</h2>
+        <button id="exportBtn" class="secondary" style="padding: 6px 12px; font-size: 0.78rem;">Export Handover Brief (.md)</button>
+      </div>
       <table>
         <thead>
           <tr><th>Note ID</th><th>Area</th><th>Observation (English)</th></tr>
         </thead>
         <tbody id="wikiTable">
           <tr><td colspan="3" style="color: var(--muted);">Loading shift handover wiki...</td></tr>
+        </tbody>
+      </table>
+
+      <h2>Unstructured Knowledge (SOP Docs &amp; Site Chat Logs)</h2>
+      <table>
+        <thead>
+          <tr><th>Source ID</th><th>Tag / Channel</th><th>Details</th></tr>
+        </thead>
+        <tbody id="knowledgeTable">
+          <tr><td colspan="3" style="color: var(--muted);">Loading SOP docs &amp; site chats...</td></tr>
         </tbody>
       </table>
 
@@ -197,17 +219,31 @@
     let sourceNode = null;
     let nextPlayTime = 0;
     let activeSources = [];
+    let micMuted = false;
+    let noiseCtx = null;
+    let noiseActive = false;
+    let toolsCount = 0;
+    let resolvedCount = 0;
+    let latestDashboard = {};
 
     const startBtn = document.getElementById("startBtn");
     const stopBtn = document.getElementById("stopBtn");
+    const muteBtn = document.getElementById("muteBtn");
     const flushBtn = document.getElementById("flushBtn");
+    const noiseBtn = document.getElementById("noiseBtn");
+    const exportBtn = document.getElementById("exportBtn");
     const connStatus = document.getElementById("connStatus");
     const dbStatus = document.getElementById("dbStatus");
     const latencyVal = document.getElementById("latencyVal");
+    const resolvedVal = document.getElementById("resolvedVal");
+    const toolsVal = document.getElementById("toolsVal");
+    const timeSavedVal = document.getElementById("timeSavedVal");
+    const costVal = document.getElementById("costVal");
     const voiceState = document.getElementById("voiceState");
     const agentLog = document.getElementById("agentLog");
     const actionsTable = document.getElementById("actionsTable");
     const wikiTable = document.getElementById("wikiTable");
+    const knowledgeTable = document.getElementById("knowledgeTable");
     const instrumentsTable = document.getElementById("instrumentsTable");
     const guardrailBanner = document.getElementById("guardrailBanner");
     const guardrailDetails = document.getElementById("guardrailDetails");
@@ -254,6 +290,7 @@
     }
 
     function renderDashboard(data) {
+      latestDashboard = { ...latestDashboard, ...data };
       const combined = [];
       (data.aconex_tqs || []).forEach((tq) => {
         combined.push(makeRow([tq.tq_id, tq.tag_id, tq.status || "DISPATCHED", tq.query_text]));
@@ -272,6 +309,17 @@
         makeRow([n.note_id, n.area, n.note_text])
       );
       clearAndPopulate(wikiTable, wikiRows, "No handover notes yet.");
+
+      if (data.sop_documents || data.site_chat_logs) {
+        const kRows = [];
+        (data.sop_documents || []).forEach((d) => {
+          kRows.push(makeRow([`${d.doc_id} (${d.revision})`, d.tag_id || "-", `${d.title}: ${d.content}`]));
+        });
+        (data.site_chat_logs || []).forEach((c) => {
+          kRows.push(makeRow([c.chat_id, `${c.channel} (${c.tag_id || "-"})`, `${c.author}: ${c.message_text}`]));
+        });
+        clearAndPopulate(knowledgeTable, kRows, "No SOP documents or chat logs found.");
+      }
 
       if (data.instruments) {
         const instRows = data.instruments.map((inst) =>
@@ -355,7 +403,10 @@
         connStatus.style.color = "var(--green)";
         startBtn.disabled = true;
         stopBtn.disabled = false;
+        muteBtn.disabled = false;
         flushBtn.disabled = false;
+        micMuted = false;
+        muteBtn.textContent = "Mute Mic";
         voiceState.textContent = "Listening via AudioWorklet (16kHz PCM)... Speak in Hinglish or interrupt mid-sentence.";
 
         try {
@@ -371,7 +422,7 @@
           sourceNode = captureCtx.createMediaStreamSource(mediaStream);
           workletNode = new AudioWorkletNode(captureCtx, "pcm-16k-capture");
           workletNode.port.onmessage = (event) => {
-            if (ws && ws.readyState === WebSocket.OPEN) {
+            if (!micMuted && ws && ws.readyState === WebSocket.OPEN) {
               ws.send(event.data);
             }
           };
@@ -400,9 +451,16 @@
         } else if (msg.type === "transcript") {
           appendLog("transcript", msg.role === "user" ? "ENGINEER" : "SITEPULSE", msg.text);
         } else if (msg.type === "tool_call") {
+          toolsCount += 1;
+          toolsVal.textContent = String(toolsCount);
           appendLog("tool", `CALL: ${msg.agent}`, JSON.stringify(msg.args));
         } else if (msg.type === "tool_result") {
           appendLog("action", `RESULT: ${msg.agent}`, JSON.stringify(msg.result));
+        } else if (msg.type === "turn_complete") {
+          resolvedCount += 1;
+          resolvedVal.textContent = String(resolvedCount);
+          timeSavedVal.textContent = `${resolvedCount * 30} min`;
+          costVal.textContent = `$${(resolvedCount * 0.04).toFixed(2)}`;
         } else if (msg.type === "confirmation_required") {
           guardrailDetails.textContent = JSON.stringify(msg.pending_action);
           guardrailBanner.classList.add("active");
@@ -436,10 +494,69 @@
       connStatus.style.color = "var(--amber)";
       startBtn.disabled = false;
       stopBtn.disabled = true;
+      muteBtn.disabled = true;
       flushBtn.disabled = true;
       guardrailBanner.classList.remove("active");
       voiceState.textContent = "Session ended.";
     }
+
+    muteBtn.onclick = () => {
+      micMuted = !micMuted;
+      muteBtn.textContent = micMuted ? "Unmute Mic" : "Mute Mic";
+      voiceState.textContent = micMuted ? "Mic muted (text prompts still active)." : "Listening via AudioWorklet (16kHz PCM)...";
+    };
+
+    noiseBtn.onclick = () => {
+      if (!noiseActive) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        noiseCtx = new AudioCtx();
+        const bufferSize = noiseCtx.sampleRate * 2;
+        const buffer = noiseCtx.createBuffer(1, bufferSize, noiseCtx.sampleRate);
+        const data = buffer.getChannelData(0);
+        let lastOut = 0.0;
+        for (let i = 0; i < bufferSize; i++) {
+          const white = Math.random() * 2 - 1;
+          data[i] = (lastOut + 0.03 * white) / 1.03;
+          lastOut = data[i];
+          data[i] *= 0.25;
+        }
+        const noise = noiseCtx.createBufferSource();
+        noise.buffer = buffer;
+        noise.loop = true;
+        const hum = noiseCtx.createOscillator();
+        hum.type = "sawtooth";
+        hum.frequency.value = 115;
+        const humGain = noiseCtx.createGain();
+        humGain.gain.value = 0.03;
+        const master = noiseCtx.createGain();
+        master.gain.value = 0.18;
+        noise.connect(master);
+        hum.connect(humGain);
+        humGain.connect(master);
+        master.connect(noiseCtx.destination);
+        noise.start();
+        hum.start();
+        noiseActive = true;
+        noiseBtn.textContent = "Plant Noise Sim: ON";
+        appendLog("interrupt", "NOISE SIM", "Simulated 85dB turbine/plant floor ambient hum enabled.");
+      } else {
+        if (noiseCtx) { noiseCtx.close().catch(() => {}); noiseCtx = null; }
+        noiseActive = false;
+        noiseBtn.textContent = "Plant Noise Sim: OFF";
+      }
+    };
+
+    exportBtn.onclick = () => {
+      const tqs = (latestDashboard.aconex_tqs || []).map((t) => `- **${t.tq_id}** [${t.tag_id}] (${t.status}): ${t.query_text}`).join("\n");
+      const res = (latestDashboard.sap_reservations || []).map((r) => `- **${r.reservation_id}** [${r.tag_id}]: ${r.reserved_qty}x ${r.material_code} @ ${r.bin_location}`).join("\n");
+      const wiki = (latestDashboard.shift_wiki || []).map((w) => `- **${w.note_id}** (${w.area}): ${w.note_text}`).join("\n");
+      const md = `# SitePulse Shift Handover Brief\n\n## Shift Handover Wiki\n${wiki || "- None"}\n\n## Aconex Technical Queries\n${tqs || "- None"}\n\n## SAP MM Material Reservations\n${res || "- None"}\n`;
+      const blob = new Blob([md], { type: "text/markdown" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `sitepulse-shift-handover-${new Date().toISOString().slice(0, 10)}.md`;
+      a.click();
+    };
 
     function sendDemoText(text) {
       if (!ws || ws.readyState !== WebSocket.OPEN) {

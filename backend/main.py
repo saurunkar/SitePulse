@@ -39,14 +39,15 @@ TOOL ORCHESTRATION:
 - Use `query_pid_and_plm` to look up P&ID instrument index details and Teamcenter ECN revisions/substitutes.
 - Use `check_rule_stream_ce` to validate Cause & Effect interlock voting logic and fail-safe actions.
 - Use `check_sap_inventory` to check laydown yard stock, temporary store stock, and bin locations.
+- Use `search_field_knowledge` to search commissioning SOP documents, site chat logs, open Aconex TQs, and shift handover wiki entries.
 - Use `execute_aconex_field_action` to create Aconex TQs and/or reserve SAP stock.
 - Use `log_shift_handover_note` to log clean English shift handover wiki entries.
 - When a question spans multiple systems, invoke the read tools in parallel.
 
 STRICT SAFETY & WRITE-BACK GATE:
 - NEVER execute `execute_aconex_field_action` with `confirmed_by_engineer=true` on the initial request.
-- ALWAYS perform an explicit verbal read-back stating the exact action type, tag ID, material code/quantity (if reserving), priority, and summary, then ask for confirmation ("Confirm karne ke liye boliye 'Haan, kar do'").
-- ONLY after the engineer explicitly confirms (e.g., "Haan, kar do" or "Yes, confirm"), call `execute_aconex_field_action` with `confirmed_by_engineer=true`.
+- ALWAYS perform an explicit verbal read-back stating the exact action type, tag ID, material code/quantity (if reserving), priority, and summary, then ask for confirmation ("Confirm karne ke liye boliye 'Haan, kar do'" or in Tanglish "Confirm panna 'Aama, pannunga' nu sollunga").
+- ONLY after the engineer explicitly confirms (e.g., "Haan, kar do", "Aama, pannunga", or "Yes, confirm"), call `execute_aconex_field_action` with `confirmed_by_engineer=true`.
 - If the engineer interrupts mid-sentence, stop immediately and address their new question.
 """.strip()
 
@@ -126,25 +127,30 @@ async def health_check():
     return {
         "status": "ok",
         "model": settings.gemini_live_model,
+        "gcp_location": settings.gcp_location,
         "postgres_backend": db.postgres_backend,
         "firestore_backend": db.firestore_backend,
+        "firestore_database": settings.firestore_database,
     }
 
 
 @app.get("/api/dashboard")
 async def get_dashboard():
     db: DatabaseManager = app.state.db
-    tqs, wiki, reservations, instruments = await asyncio.gather(
+    tqs, wiki, reservations, instruments, knowledge = await asyncio.gather(
         db.list_aconex_tqs(),
         db.list_shift_wiki(),
         db.list_reservations(),
         db.list_all_instruments(),
+        db.search_field_knowledge(""),
     )
     return {
         "aconex_tqs": tqs,
         "shift_wiki": wiki,
         "sap_reservations": reservations,
         "instruments": instruments,
+        "sop_documents": knowledge.get("sop_documents", []),
+        "site_chat_logs": knowledge.get("site_chat_logs", []),
     }
 
 
@@ -172,8 +178,15 @@ def _build_live_config() -> types.LiveConnectConfig:
         input_audio_transcription=types.AudioTranscriptionConfig(),
         output_audio_transcription=types.AudioTranscriptionConfig(),
         realtime_input_config=types.RealtimeInputConfig(
-            automatic_activity_detection=types.AutomaticActivityDetection(disabled=False)
+            automatic_activity_detection=types.AutomaticActivityDetection(
+                disabled=False,
+                start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_LOW,
+                end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_HIGH,
+                prefix_padding_ms=100,
+                silence_duration_ms=450,
+            )
         ),
+        session_resumption=types.SessionResumptionConfig(transparent=True),
     )
 
 

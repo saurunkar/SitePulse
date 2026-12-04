@@ -82,100 +82,33 @@ pytest -v backend/tests
 
 ---
 
-## Step-by-Step Google Cloud Run Deployment (`gcloud` CLI)
+## Step-by-Step Google Cloud Run Deployment (`antig-495215`)
 
-### 1. Set Variables & Enable APIs
+Automated deployment scripts are included in [`deploy/deploy_antig.ps1`](deploy/deploy_antig.ps1) and [`deploy/deploy_antig.sh`](deploy/deploy_antig.sh), along with [`cloudbuild.yaml`](cloudbuild.yaml).
+
+### One-Command Deploy (PowerShell)
+```powershell
+# Create a dedicated Cloud SQL instance (sitepulse-pg) + named Firestore DB (sitepulse-db) in us-central1:
+.\deploy\deploy_antig.ps1
+
+# Or reuse existing Cloud SQL instance cafe-companion-db in us-central1:
+.\deploy\deploy_antig.ps1 -SqlInstance cafe-companion-db -ReuseExistingSql
+```
+
+### Manual `gcloud` Steps
 ```bash
-export PROJECT_ID="your-gcp-project-id"
+export PROJECT_ID="antig-495215"
 export REGION="us-central1"
 export SERVICE_NAME="sitepulse-copilot"
 export SQL_INSTANCE="sitepulse-pg"
-export REPO_NAME="sitepulse-repo"
+export FIRESTORE_DB="sitepulse-db"
+export REPO_NAME="cloud-run-source-deploy"
 
 gcloud config set project "${PROJECT_ID}"
-
-gcloud services enable \
-  run.googleapis.com \
-  aiplatform.googleapis.com \
-  sqladmin.googleapis.com \
-  firestore.googleapis.com \
-  secretmanager.googleapis.com \
-  artifactregistry.googleapis.com \
-  cloudbuild.googleapis.com
+gcloud services enable cloudresourcemanager.googleapis.com run.googleapis.com aiplatform.googleapis.com \
+  sqladmin.googleapis.com firestore.googleapis.com secretmanager.googleapis.com artifactregistry.googleapis.com cloudbuild.googleapis.com iam.googleapis.com
 ```
-
-### 2. Provision Cloud SQL (PostgreSQL 15) & Initialize Schema
-```bash
-gcloud sql instances create "${SQL_INSTANCE}" \
-  --database-version=POSTGRES_15 \
-  --tier=db-f1-micro \
-  --region="${REGION}"
-
-gcloud sql databases create sitepulse --instance="${SQL_INSTANCE}"
-
-gcloud sql users create sitepulse \
-  --instance="${SQL_INSTANCE}" \
-  --password="CHANGE_ME_STRONG_PASSWORD"
-
-# Store DB password in Secret Manager
-printf '%s' "CHANGE_ME_STRONG_PASSWORD" | gcloud secrets create sitepulse-db-password --data-file=-
-
-# Run DDL + seed locally via Cloud SQL Auth Proxy (in another terminal: cloud-sql-proxy "${PROJECT_ID}:${REGION}:${SQL_INSTANCE}" --port=5432)
-export DATABASE_URL="postgresql://sitepulse:CHANGE_ME_STRONG_PASSWORD@127.0.0.1:5432/sitepulse"
-python database/init_db.py
-```
-
-### 3. Provision Cloud Firestore (Native Mode)
-```bash
-gcloud firestore databases create --location="${REGION}" --type=firestore-native
-
-# Seed Firestore collections (aconex_tqs, shift_wiki)
-export GOOGLE_CLOUD_PROJECT="${PROJECT_ID}"
-python database/init_db.py
-```
-
-### 4. Configure Service Account IAM
-```bash
-export SA_EMAIL="${SERVICE_NAME}-sa@${PROJECT_ID}.iam.gserviceaccount.com"
-
-gcloud iam service-accounts create "${SERVICE_NAME}-sa" \
-  --display-name="SitePulse Cloud Run Service Account"
-
-for ROLE in roles/aiplatform.user roles/datastore.user roles/cloudsql.client roles/secretmanager.secretAccessor; do
-  gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
-    --member="serviceAccount:${SA_EMAIL}" \
-    --role="${ROLE}"
-done
-```
-
-### 5. Build & Push Container Image to Artifact Registry
-```bash
-gcloud artifacts repositories create "${REPO_NAME}" \
-  --repository-format=docker \
-  --location="${REGION}"
-
-export IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/${SERVICE_NAME}:latest"
-
-gcloud builds submit --tag "${IMAGE_URI}" .
-```
-
-### 6. Deploy to Cloud Run (Session Affinity & Long-Lived WebSockets)
-```bash
-export CLOUD_SQL_CONN="${PROJECT_ID}:${REGION}:${SQL_INSTANCE}"
-
-gcloud run deploy "${SERVICE_NAME}" \
-  --image="${IMAGE_URI}" \
-  --region="${REGION}" \
-  --platform=managed \
-  --service-account="${SA_EMAIL}" \
-  --allow-unauthenticated \
-  --session-affinity \
-  --timeout=3600 \
-  --min-instances=1 \
-  --max-instances=10 \
-  --cpu=2 \
-  --memory=1Gi \
-  --add-cloudsql-instances="${CLOUD_SQL_CONN}" \
-  --set-env-vars="GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${REGION},GEMINI_LIVE_MODEL=gemini-2.5-flash,CLOUD_SQL_CONNECTION_NAME=${CLOUD_SQL_CONN},DB_USER=sitepulse,DB_NAME=sitepulse,USE_FIRESTORE=true,ALLOW_LOCAL_FALLBACK=false" \
-  --set-secrets="DB_PASSWORD=sitepulse-db-password:latest"
-```
+- **Vertex AI Live Model:** `gemini-live-2.5-flash-native-audio` in `us-central1`.
+- **Cloud SQL:** PostgreSQL 15 (`db-f1-micro` in `us-central1`), password stored in Secret Manager (`sitepulse-db-password`).
+- **Cloud Firestore:** Native Mode (`sitepulse-db` in `us-central1`, or existing `(default)` in `asia-south1`).
+- **Cloud Run Flags:** `--session-affinity --timeout=3600 --min-instances=1 --add-cloudsql-instances=antig-495215:us-central1:sitepulse-pg`.

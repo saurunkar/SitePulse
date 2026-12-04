@@ -48,6 +48,70 @@ async def test_parallel_read_tools_return_seeded_data(db: DatabaseManager):
 
 
 @pytest.mark.asyncio
+async def test_multi_source_search_field_knowledge(db: DatabaseManager):
+    router = ToolRouter(db=db)
+    res = await router.execute_one("search_field_knowledge", {"query": "104-PT-402B"})
+
+    assert res["found"] is True
+    assert len(res["sop_documents"]) >= 1
+    assert res["sop_documents"][0]["doc_id"] == "SOP-LOOP-104"
+    assert len(res["site_chat_logs"]) >= 1
+    assert res["site_chat_logs"][0]["chat_id"] == "CHAT-101"
+    assert len(res["aconex_tqs"]) >= 1
+    assert res["aconex_tqs"][0]["tq_id"] == "TQ-2026-094"
+
+
+@pytest.mark.asyncio
+async def test_tanglish_confirmation_and_cancellation_gate(db: DatabaseManager):
+    gate = ConfirmationGate()
+    router = ToolRouter(db=db, gate=gate)
+
+    staged = await router.execute_one(
+        "execute_aconex_field_action",
+        {
+            "action_type": "RAISE_TQ",
+            "tag_id": "201-FT-101A",
+            "priority": "MEDIUM",
+            "summary_english": "Verify Hastelloy C flange torque.",
+            "confirmed_by_engineer": False,
+        },
+    )
+    assert staged["status"] == "CONFIRMATION_REQUIRED"
+
+    # Tanglish cancel
+    cancelled = gate.record_user_text("Venda, niruthu")
+    assert cancelled["cancelled"] is True
+    assert gate.pending_action is None
+
+    # Re-stage and confirm in Tanglish
+    await router.execute_one(
+        "execute_aconex_field_action",
+        {
+            "action_type": "RAISE_TQ",
+            "tag_id": "201-FT-101A",
+            "priority": "MEDIUM",
+            "summary_english": "Verify Hastelloy C flange torque.",
+            "confirmed_by_engineer": False,
+        },
+    )
+    confirmed = gate.record_user_text("Aama, pannunga")
+    assert confirmed["confirmed"] is True
+
+    committed = await router.execute_one(
+        "execute_aconex_field_action",
+        {
+            "action_type": "RAISE_TQ",
+            "tag_id": "201-FT-101A",
+            "priority": "MEDIUM",
+            "summary_english": "Verify Hastelloy C flange torque.",
+            "confirmed_by_engineer": True,
+        },
+    )
+    assert committed["status"] == "COMMITTED"
+    assert committed["aconex_tq"]["tag_id"] == "201-FT-101A"
+
+
+@pytest.mark.asyncio
 async def test_write_back_guardrail_blocks_without_explicit_confirmation(db: DatabaseManager):
     gate = ConfirmationGate()
     router = ToolRouter(db=db, gate=gate)

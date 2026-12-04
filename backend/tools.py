@@ -12,16 +12,17 @@ from google.genai import types
 
 from backend.db import DatabaseManager
 
-# Phrases representing explicit verbal confirmation from the field engineer.
+# Phrases representing explicit verbal confirmation from the field engineer (Hinglish, Tanglish, Marathi/Hindi, English).
 _AFFIRMATIVE_PATTERNS = [
-    re.compile(r"\b(haan|ha|han|yes|yeah|yep|confirm(?:ed)?|okay|ok|approved|bilkul|theek hai)\b.*\b(kar\s*do|kardo|karo|raise|reserve|execute|proceed|go\s*ahead|confirm|do\s*it)\b", re.IGNORECASE),
-    re.compile(r"^\s*(haan|ha|han|yes|yeah|yep|confirm|confirmed|go\s*ahead|proceed|theek\s*hai|ok\s*kar\s*do|haan\s*kar\s*do)[!.,\s]*$", re.IGNORECASE),
+    re.compile(r"\b(haan|ha|han|ho|yes|yeah|yep|confirm(?:ed)?|okay|ok|approved|bilkul|theek hai|aama|aamaam|sari|seri)\b.*\b(kar\s*do|kardo|karo|kara|raise|reserve|execute|proceed|go\s*ahead|confirm|do\s*it|pannunga|pannidunga|pannu)\b", re.IGNORECASE),
+    re.compile(r"^\s*(haan|ha|han|ho|yes|yeah|yep|confirm|confirmed|go\s*ahead|proceed|theek\s*hai|ok\s*kar\s*do|haan\s*kar\s*do|aama\s*pannunga|sari\s*pannunga)[!.,\s]*$", re.IGNORECASE),
     re.compile(r"\bhaan[,.\s]+kar\s*do\b", re.IGNORECASE),
+    re.compile(r"\b(aama|sari|seri)[,.\s]+(pannunga|pannidunga|confirm)\b", re.IGNORECASE),
     re.compile(r"\byes[,.\s]+confirm\b", re.IGNORECASE),
 ]
 
 _CANCELLATION_PATTERNS = [
-    re.compile(r"\b(nahi|nahin|no|cancel|mat\s*karo|mat\s*kar|stop|ruko|abort|don'?t)\b", re.IGNORECASE),
+    re.compile(r"\b(nahi|nahin|no|cancel|mat\s*karo|mat\s*kar|stop|ruko|abort|don'?t|venda|vendam|venam|niruthu)\b", re.IGNORECASE),
 ]
 
 
@@ -63,6 +64,8 @@ class ConfirmationGate:
                 "kya main",
                 "bataiye",
                 "proceed",
+                "pannunga",
+                "pannalama",
             )
         ):
             self.readback_prompted = True
@@ -95,7 +98,7 @@ class ConfirmationGate:
                     # Guard against initial multi-clause requests like "Ek substitute reserve kar do"
                     # when no read-back has happened yet and there is no explicit "haan"/"yes"/"confirm".
                     has_explicit_yes = bool(
-                        re.search(r"\b(haan|ha|han|yes|yeah|yep|confirm(?:ed)?|theek hai|approved|bilkul)\b", check_str, re.IGNORECASE)
+                        re.search(r"\b(haan|ha|han|ho|yes|yeah|yep|confirm(?:ed)?|theek hai|approved|bilkul|aama|aamaam|sari|seri)\b", check_str, re.IGNORECASE)
                     )
                     if has_explicit_yes and (self.readback_prompted or self.pending_action is not None or len(check_str.split()) <= 8):
                         self.explicit_confirmation_received = True
@@ -230,6 +233,24 @@ SITEPULSE_TOOLS = [
                 },
             ),
             types.FunctionDeclaration(
+                name="search_field_knowledge",
+                description=(
+                    "Search across multi-source enterprise knowledge: commissioning SOP documents, "
+                    "vendor manuals, site engineering chat logs, open Aconex Technical Queries (TQs), "
+                    "and Shift Handover Wiki notes."
+                ),
+                parameters_json_schema={
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "Tag ID (e.g. '104-PT-402B'), topic (e.g. 'heat-tracing', 'hydrotest'), or area.",
+                        }
+                    },
+                    "required": ["query"],
+                },
+            ),
+            types.FunctionDeclaration(
                 name="log_shift_handover_note",
                 description=(
                     "Translate and log a field engineer's spoken observation into a structured English "
@@ -273,6 +294,9 @@ class ToolRouter:
 
         if fn_name == "check_sap_inventory":
             return await self.db.check_sap_inventory(str(args.get("query", "")))
+
+        if fn_name == "search_field_knowledge":
+            return await self.db.search_field_knowledge(str(args.get("query", "")))
 
         if fn_name == "log_shift_handover_note":
             area = str(args.get("area", "General Commissioning"))

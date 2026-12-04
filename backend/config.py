@@ -13,7 +13,7 @@ load_dotenv()
 class Settings:
     gcp_project_id: str = os.getenv("GOOGLE_CLOUD_PROJECT", "")
     gcp_location: str = os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1")
-    gemini_live_model: str = os.getenv("GEMINI_LIVE_MODEL", "gemini-2.5-flash")
+    gemini_live_model: str = os.getenv("GEMINI_LIVE_MODEL", "gemini-live-2.5-flash-native-audio")
     gemini_voice_name: str = os.getenv("GEMINI_VOICE_NAME", "Fenrir")
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
 
@@ -26,6 +26,7 @@ class Settings:
 
     # Firestore
     use_firestore: bool = os.getenv("USE_FIRESTORE", "false").lower() in ("1", "true", "yes")
+    firestore_database: str = os.getenv("FIRESTORE_DATABASE", "(default)")
     firestore_emulator_host: str = os.getenv("FIRESTORE_EMULATOR_HOST", "")
 
     # Local fallback for offline testing / dev without external DB

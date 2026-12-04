@@ -174,6 +174,8 @@ def test_http_and_pwa_routes():
         assert len(data["instruments"]) == 4
         assert len(data["aconex_tqs"]) >= 1
         assert len(data["shift_wiki"]) >= 1
+        assert len(data["sop_documents"]) >= 3
+        assert len(data["site_chat_logs"]) >= 3
 
 
 def test_ws_live_audio_barge_in_and_guarded_write():

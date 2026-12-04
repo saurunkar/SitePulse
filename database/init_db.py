@@ -37,7 +37,8 @@ async def init_postgres(database_url: str) -> None:
 async def init_firestore(project_id: str | None) -> None:
     from google.cloud import firestore
 
-    client = firestore.AsyncClient(project=project_id or None)
+    database_name = os.getenv("FIRESTORE_DATABASE", "(default)")
+    client = firestore.AsyncClient(project=project_id or None, database=database_name)
     try:
         tqs_file = SEED_DATA_DIR / "aconex_tqs.json"
         if tqs_file.exists():

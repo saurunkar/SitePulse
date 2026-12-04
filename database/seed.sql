@@ -1,5 +1,5 @@
 -- SitePulse Voice Copilot - Idempotent Seed Data
--- Seeded from data.py synthetic commissioning dataset
+-- Seeded from data.py synthetic commissioning dataset + multi-source SOP docs and field chat logs
 
 INSERT INTO instruments (tag_id, system_unit, terminal_block, calibrated_range, updated_at)
 VALUES
@@ -29,3 +29,17 @@ VALUES
     ('MAT-ROSE-3051S', '201-FT-101A', 2, 5, 'Temp-Store-1/Bin-04'),
     ('MAT-WIKA-T32', '305-TT-303C', 1, 2, 'Temp-Store-3/Bin-11')
 ON CONFLICT (material_code) DO NOTHING;
+
+INSERT INTO sop_documents (doc_id, tag_id, title, doc_type, revision, content)
+VALUES
+    ('SOP-LOOP-104', '104-PT-402B', 'HP Steam Loop Check & Zero-Drift Calibration SOP', 'Commissioning SOP', 'Rev 4.1', 'Before zeroing 104-PT-402B, isolate manifold valve V-02, verify 24VDC loop power at PLC-CAB-04 TB-14, and confirm impulse line heat-tracing thermostat is set to 15°C per ECN-449. FAT Certificate CERT-FAT-9921 covers Yokogawa EJA110E-HP substitute.'),
+    ('SOP-BFW-201', '201-FT-101A', 'Boiler Feed Water Flow Transmitter Flushing Procedure', 'Vendor Manual', 'Rev 3.0', 'Ensure Hastelloy C wetted impulse flanges are torqued to 45 Nm. Verify 1002 low-flow trip latch @ 5 m3/h in DCS logic before pump bump test.'),
+    ('SOP-GT-305', '305-TT-303C', 'Gas Turbine Exhaust Thermocouple Insertion & Quench Test', 'QA/QC Procedure', 'Rev 2.2', 'Verify 450mm thermowell clearance per ECN-451. Dual-element WIKA T32 Element-A feeds PLC-CAB-03 TB-09; Element-B acts as hot standby.')
+ON CONFLICT (doc_id) DO NOTHING;
+
+INSERT INTO site_chat_logs (chat_id, tag_id, channel, author, message_text, logged_at)
+VALUES
+    ('CHAT-101', '104-PT-402B', '#unit1-commissioning', 'R. Sharma (Night Shift)', '104-PT-402B impulse manifold V-02 slightly weeping during hydrotest; tightened gland nut and flagged Yokogawa spare in Temp-Store-2/Bin-19.', '2026-06-02 06:40:00+00'),
+    ('CHAT-102', '201-FT-101A', '#bfw-skid-loopcheck', 'K. Murugan (I&C Lead)', '201-FT-101A zeroed and verified at PLC-CAB-01 TB-02; 2 units available at Temp-Store-1/Bin-04 if gasket kit needed.', '2026-06-02 07:10:00+00'),
+    ('CHAT-103', '305-TT-303C', '#gt-exhaust-qa', 'A. Verma (Safety Eng)', 'Do not bypass CE-INT-03 during turbine roll; requires Shift Superintendent permit per RuleStream matrix.', '2026-06-02 07:55:00+00')
+ON CONFLICT (chat_id) DO NOTHING;

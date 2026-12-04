@@ -112,6 +112,22 @@ class DatabaseManager:
             temp_store_qty INTEGER NOT NULL DEFAULT 0,
             bin_location TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS sop_documents (
+            doc_id TEXT PRIMARY KEY,
+            tag_id TEXT REFERENCES instruments(tag_id),
+            title TEXT NOT NULL,
+            doc_type TEXT NOT NULL,
+            revision TEXT NOT NULL,
+            content TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS site_chat_logs (
+            chat_id TEXT PRIMARY KEY,
+            tag_id TEXT REFERENCES instruments(tag_id),
+            channel TEXT NOT NULL,
+            author TEXT NOT NULL,
+            message_text TEXT NOT NULL,
+            logged_at TEXT
+        );
         """
         self._sqlite_conn.executescript(sqlite_schema)
         seed_sql = (DATABASE_DIR / "seed.sql").read_text(encoding="utf-8")
@@ -131,7 +147,10 @@ class DatabaseManager:
                 from google.cloud import firestore
 
                 project = self.cfg.gcp_project_id or "sitepulse-local"
-                self._firestore_client = firestore.AsyncClient(project=project)
+                self._firestore_client = firestore.AsyncClient(
+                    project=project,
+                    database=self.cfg.firestore_database or "(default)",
+                )
                 for item in tqs_seed:
                     ref = self._firestore_client.collection("aconex_tqs").document(item["tq_id"])
                     if not (await ref.get()).exists:
@@ -332,6 +351,107 @@ class DatabaseManager:
             "query": q,
             "source": "SAP MM Site Inventory",
             "inventory": records,
+        }
+
+    async def search_field_knowledge(self, query: str) -> dict[str, Any]:
+        """Search unstructured SOP documents, site chat logs, Aconex TQs, and shift handover wiki."""
+        q = (query or "").strip()
+        pattern = f"%{q}%"
+
+        if self._pg_pool is not None:
+            async with self._pg_pool.acquire() as conn:
+                doc_rows = await conn.fetch(
+                    """
+                    SELECT doc_id, tag_id, title, doc_type, revision, content
+                    FROM sop_documents
+                    WHERE COALESCE(tag_id, '') ILIKE $1
+                       OR doc_id ILIKE $1
+                       OR title ILIKE $1
+                       OR content ILIKE $1
+                    ORDER BY doc_id
+                    """,
+                    pattern,
+                )
+                chat_rows = await conn.fetch(
+                    """
+                    SELECT chat_id, tag_id, channel, author, message_text, logged_at
+                    FROM site_chat_logs
+                    WHERE COALESCE(tag_id, '') ILIKE $1
+                       OR channel ILIKE $1
+                       OR message_text ILIKE $1
+                    ORDER BY logged_at DESC
+                    """,
+                    pattern,
+                )
+                docs = [dict(r) for r in doc_rows]
+                chats = [dict(r) for r in chat_rows]
+        else:
+            assert self._sqlite_conn is not None
+            doc_cur = self._sqlite_conn.execute(
+                """
+                SELECT doc_id, tag_id, title, doc_type, revision, content
+                FROM sop_documents
+                WHERE UPPER(COALESCE(tag_id, '')) LIKE UPPER(?)
+                   OR UPPER(doc_id) LIKE UPPER(?)
+                   OR UPPER(title) LIKE UPPER(?)
+                   OR UPPER(content) LIKE UPPER(?)
+                ORDER BY doc_id
+                """,
+                (pattern, pattern, pattern, pattern),
+            )
+            chat_cur = self._sqlite_conn.execute(
+                """
+                SELECT chat_id, tag_id, channel, author, message_text, logged_at
+                FROM site_chat_logs
+                WHERE UPPER(COALESCE(tag_id, '')) LIKE UPPER(?)
+                   OR UPPER(channel) LIKE UPPER(?)
+                   OR UPPER(message_text) LIKE UPPER(?)
+                ORDER BY logged_at DESC
+                """,
+                (pattern, pattern, pattern),
+            )
+            docs = [dict(r) for r in doc_cur.fetchall()]
+            chats = [dict(r) for r in chat_cur.fetchall()]
+
+        for c in chats:
+            if c.get("logged_at") is not None:
+                c["logged_at"] = str(c["logged_at"])
+
+        all_tqs = await self.list_aconex_tqs()
+        all_wiki = await self.list_shift_wiki()
+        q_low = q.lower()
+
+        matched_tqs = [
+            tq
+            for tq in all_tqs
+            if not q_low
+            or q_low in str(tq.get("tag_id", "")).lower()
+            or q_low in str(tq.get("tq_id", "")).lower()
+            or q_low in str(tq.get("query_text", "")).lower()
+        ]
+        matched_wiki = [
+            n
+            for n in all_wiki
+            if not q_low
+            or q_low in str(n.get("note_id", "")).lower()
+            or q_low in str(n.get("area", "")).lower()
+            or q_low in str(n.get("note_text", "")).lower()
+            or any(
+                tok in str(n.get("note_text", "")).lower() or tok in str(n.get("area", "")).lower()
+                for tok in q_low.replace("-", " ").split()
+                if len(tok) >= 3
+            )
+        ]
+
+        found = bool(docs or chats or matched_tqs or matched_wiki)
+        return {
+            "found": found,
+            "query": q,
+            "sources_searched": ["SOP Documents", "Site Chat Logs", "Aconex TQs", "Shift Handover Wiki"],
+            "sop_documents": docs,
+            "site_chat_logs": chats,
+            "aconex_tqs": matched_tqs,
+            "shift_wiki": matched_wiki,
         }
 
     async def reserve_sap_stock(
