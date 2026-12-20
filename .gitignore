@@ -2,7 +2,15 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.coverage
 .env
+*.env
+!.env.example
+*credentials*.json
+*service-account*.json
+*.pem
+*.key
+~$*
 database_output/
 database.zip
 *.db
